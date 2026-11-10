@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "edgarparser-sdk"
 dynamic = ["version"]
-description = "Python SDK for the hosted EdgarParser SEC filings API"
+description = "Typed EdgarParser SEC filings client with hosted HTTP and injected transports"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

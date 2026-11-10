@@ -1,15 +1,18 @@
-"""Client scaffold for the hosted EdgarParser API."""
+"""Typed EDGAR operations over hosted HTTP or a caller-owned transport."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
 from types import TracebackType
-from typing import Any
+from typing import Any, Literal, cast
 from urllib.parse import quote
 
 import requests
 
+from . import models
+from ._manifest import SDK_METHODS, SDK_METHODS_BY_NAME
+from .transport import EdgarTransport
 from .errors import (
     EdgarAPIError,
     EdgarAuthError,
@@ -36,7 +39,7 @@ _SECRET_FIELD_MARKERS = (
 
 
 class EdgarClient:
-    """Thin HTTP client for the hosted EdgarParser API."""
+    """Producer-owned EDGAR operations; injected transports own authorization."""
 
     def __init__(
         self,
@@ -45,18 +48,25 @@ class EdgarClient:
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT,
         session: requests.Session | None = None,
+        transport: EdgarTransport | None = None,
     ) -> None:
+        self._transport = transport
+        self._closed = False
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self._session: requests.Session | None = None
+        self._owns_session = False
+        self.api_key: str | None = None
+        if transport is not None:
+            return
+
         if not base_url or not base_url.strip():
             raise ValueError("base_url must be a non-empty URL")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
-
         self.api_key = api_key if api_key is not None else os.getenv("EDGAR_API_KEY")
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
         self._session = session if session is not None else requests.Session()
         self._owns_session = session is None
-        self._closed = False
 
     @property
     def user_agent(self) -> str:
@@ -79,19 +89,14 @@ class EdgarClient:
         full_year_mode: bool = False,
         source: str = "auto",
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/financials",
-            params={
-                "ticker": ticker,
-                "year": year,
-                "quarter": quarter,
-                "full_year_mode": full_year_mode,
-                "source": source,
-            },
-            timeout=timeout,
-        )
+    ) -> models.FinancialsResult:
+        return self._invoke("get_financials", {
+            "ticker": ticker,
+            "year": year,
+            "quarter": quarter,
+            "full_year_mode": full_year_mode,
+            "source": source,
+        }, timeout=timeout)
 
     def get_metric(
         self,
@@ -105,24 +110,19 @@ class EdgarClient:
         date_type: str | None = None,
         role: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/metric",
-            params=self._clean_params(
-                {
-                    "ticker": ticker,
-                    "year": year,
-                    "quarter": quarter,
-                    "metric_name": metric_name,
-                    "full_year_mode": full_year_mode,
-                    "source": source,
-                    "date_type": date_type,
-                    "role": role,
-                }
-            ),
-            timeout=timeout,
-        )
+    ) -> models.MetricResult:
+        return self._invoke("get_metric", self._clean_params(
+            {
+                "ticker": ticker,
+                "year": year,
+                "quarter": quarter,
+                "metric_name": metric_name,
+                "full_year_mode": full_year_mode,
+                "source": source,
+                "date_type": date_type,
+                "role": role,
+            }
+        ), timeout=timeout)
 
     def get_metric_series(
         self,
@@ -140,28 +140,23 @@ class EdgarClient:
         role: str | None = None,
         axis_key: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/metric/series",
-            params=self._clean_params(
-                {
-                    "ticker": ticker,
-                    "metric_name": metric_name,
-                    "end_year": end_year,
-                    "end_quarter": end_quarter,
-                    "periods": periods,
-                    "full_year_mode": full_year_mode,
-                    "source": source,
-                    "date_type": date_type,
-                    "include_equivalents": include_equivalents,
-                    "cached_only": cached_only,
-                    "role": role,
-                    "axis_key": axis_key,
-                }
-            ),
-            timeout=timeout,
-        )
+    ) -> models.MetricSeriesResult:
+        return self._invoke("get_metric_series", self._clean_params(
+            {
+                "ticker": ticker,
+                "metric_name": metric_name,
+                "end_year": end_year,
+                "end_quarter": end_quarter,
+                "periods": periods,
+                "full_year_mode": full_year_mode,
+                "source": source,
+                "date_type": date_type,
+                "include_equivalents": include_equivalents,
+                "cached_only": cached_only,
+                "role": role,
+                "axis_key": axis_key,
+            }
+        ), timeout=timeout)
 
     def list_metrics(
         self,
@@ -175,24 +170,19 @@ class EdgarClient:
         limit: int = 200,
         include_values: bool = True,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/financials/list_metrics",
-            params=self._clean_params(
-                {
-                    "ticker": ticker,
-                    "year": year,
-                    "quarter": quarter,
-                    "full_year_mode": full_year_mode,
-                    "source": source,
-                    "date_type": date_type,
-                    "limit": limit,
-                    "include_values": include_values,
-                }
-            ),
-            timeout=timeout,
-        )
+    ) -> models.ListMetricsResult:
+        return self._invoke("list_metrics", self._clean_params(
+            {
+                "ticker": ticker,
+                "year": year,
+                "quarter": quarter,
+                "full_year_mode": full_year_mode,
+                "source": source,
+                "date_type": date_type,
+                "limit": limit,
+                "include_values": include_values,
+            }
+        ), timeout=timeout)
 
     def search_metrics(
         self,
@@ -208,26 +198,21 @@ class EdgarClient:
         limit: int = 20,
         include_values: bool = True,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/financials/search_metrics",
-            params=self._clean_params(
-                {
-                    "ticker": ticker,
-                    "year": year,
-                    "quarter": quarter,
-                    "query": query,
-                    "full_year_mode": full_year_mode,
-                    "source": source,
-                    "date_type": date_type,
-                    "role": self._role_values(role),
-                    "limit": limit,
-                    "include_values": include_values,
-                }
-            ),
-            timeout=timeout,
-        )
+    ) -> models.SearchMetricsResult:
+        return self._invoke("search_metrics", self._clean_params(
+            {
+                "ticker": ticker,
+                "year": year,
+                "quarter": quarter,
+                "query": query,
+                "full_year_mode": full_year_mode,
+                "source": source,
+                "date_type": date_type,
+                "role": self._role_values(role),
+                "limit": limit,
+                "include_values": include_values,
+            }
+        ), timeout=timeout)
 
     def get_statement(
         self,
@@ -242,46 +227,54 @@ class EdgarClient:
         source: str = "auto",
         date_type: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/statement",
-            params=self._clean_params(
-                {
-                    "ticker": ticker,
-                    "statement": statement,
-                    "year": year,
-                    "quarter": quarter,
-                    "full_year_mode": full_year_mode,
-                    "period_from": period_from,
-                    "period_to": period_to,
-                    "source": source,
-                    "date_type": date_type,
-                }
-            ),
-            timeout=timeout,
-        )
+    ) -> models.StatementResult:
+        return self._invoke("get_statement", self._clean_params(
+            {
+                "ticker": ticker,
+                "statement": statement,
+                "year": year,
+                "quarter": quarter,
+                "full_year_mode": full_year_mode,
+                "period_from": period_from,
+                "period_to": period_to,
+                "source": source,
+                "date_type": date_type,
+            }
+        ), timeout=timeout)
 
     def get_filings(
         self,
         ticker: str,
         *,
-        year: int,
-        quarter: int,
+        year: int | None = None,
+        quarter: int | None = None,
         source: str = "auto",
+        forms: str | Sequence[str] | None = None,
+        fiscal_years: str | int | Sequence[int | str] | None = None,
+        as_of: str | None = None,
+        filed_after: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/filings",
-            params={
-                "ticker": ticker,
-                "year": year,
-                "quarter": quarter,
-                "source": source,
-            },
-            timeout=timeout,
-        )
+    ) -> models.FilingsResult:
+        """One fiscal period (``year`` + ``quarter``), or annual mode (``forms``).
+
+        Annual mode lists every 10-K / 10-K/A with amendment edges
+        (``restating_accessions``, ``restated_accession``); ``fiscal_years``,
+        ``as_of`` and ``filed_after`` (``YYYY-MM-DD``) narrow it and it excludes
+        ``year``/``quarter``.
+        """
+        return self._invoke("get_filings", {
+            "ticker": ticker,
+            "year": year,
+            "quarter": quarter,
+            "source": source,
+            "forms": self._role_values(forms),
+            "fiscal_years": (
+                fiscal_years if fiscal_years is None or isinstance(fiscal_years, (str, int))
+                else list(fiscal_years)
+            ),
+            "as_of": as_of,
+            "filed_after": filed_after,
+        }, timeout=timeout)
 
     def get_filing_document(
         self,
@@ -299,28 +292,23 @@ class EdgarClient:
         char_end: int | None = None,
         max_chars: int = 200000,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/filing/document",
-            params=self._clean_params(
-                {
-                    "ticker": ticker,
-                    "year": year,
-                    "quarter": quarter,
-                    "source": source,
-                    "accession": accession,
-                    "cik": cik,
-                    "form_type": form_type,
-                    "primary_document": primary_document,
-                    "sections": sections,
-                    "char_start": char_start,
-                    "char_end": char_end,
-                    "max_chars": max_chars,
-                }
-            ),
-            timeout=timeout,
-        )
+    ) -> models.FilingDocumentResult:
+        return self._invoke("get_filing_document", self._clean_params(
+            {
+                "ticker": ticker,
+                "year": year,
+                "quarter": quarter,
+                "source": source,
+                "accession": accession,
+                "cik": cik,
+                "form_type": form_type,
+                "primary_document": primary_document,
+                "sections": sections,
+                "char_start": char_start,
+                "char_end": char_end,
+                "max_chars": max_chars,
+            }
+        ), timeout=timeout)
 
     def search_filing_text(
         self,
@@ -331,19 +319,14 @@ class EdgarClient:
         quarter: int,
         source: str = "auto",
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._request(
-            "GET",
-            "/api/filing/text/search",
-            params={
-                "ticker": ticker,
-                "year": year,
-                "quarter": quarter,
-                "source": source,
-                "query": query,
-            },
-            timeout=timeout,
-        )
+    ) -> models.FilingTextSearchResult:
+        return self._invoke("search_filing_text", {
+            "ticker": ticker,
+            "year": year,
+            "quarter": quarter,
+            "source": source,
+            "query": query,
+        }, timeout=timeout)
 
     def warm_metric_cache(
         self,
@@ -354,7 +337,7 @@ class EdgarClient:
         quarter: int | None = None,
         full_year_mode: bool = False,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> models.WarmMetricCacheResult:
         payload_items = self._warm_items(
             items,
             ticker=ticker,
@@ -362,23 +345,388 @@ class EdgarClient:
             quarter=quarter,
             full_year_mode=full_year_mode,
         )
-        return self._request(
-            "POST",
-            "/api/warm",
-            json={"items": payload_items},
-            timeout=timeout,
-        )
+        return self._invoke("warm_metric_cache", {"items": payload_items}, timeout=timeout)
 
     def warm_metric_cache_status(
         self,
         job_id: str,
         *,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> models.WarmMetricCacheStatusResult:
         if not job_id or not job_id.strip():
             raise ValueError("job_id must be non-empty")
-        encoded_job_id = quote(job_id.strip(), safe="")
-        return self._request("GET", f"/api/warm/{encoded_job_id}", timeout=timeout)
+        return self._invoke(
+            "warm_metric_cache_status", {"job_id": job_id.strip()}, timeout=timeout
+        )
+
+    def get_filing_facts(
+        self, issuer: Mapping[str, object], accession: str,
+        selectors: Sequence[Mapping[str, object]] = (), *,
+        fetch_policy: Literal["cache_only", "allow_fetch"],
+        include_roles: bool = False,
+        roles_only: bool = False,
+        timeout: float | None = None,
+    ) -> models.FilingFactsResult:
+        """Read exact-QName facts, presentation cells, or the role index from one SEC accession."""
+        if roles_only and selectors:
+            raise ValueError("roles_only returns no cells; omit selectors")
+        if not roles_only and not selectors:
+            raise ValueError("at least one selector is required unless roles_only")
+        payload: dict[str, object] = {
+            "issuer": dict(issuer), "accession": accession,
+            "selectors": [dict(selector) for selector in selectors],
+            "fetch_policy": fetch_policy,
+        }
+        if include_roles:
+            payload["include_roles"] = True
+        if roles_only:
+            payload["roles_only"] = True
+        return self._invoke("get_filing_facts", payload, timeout=timeout)
+
+    def get_filing_fact_inventory(
+        self, issuer: Mapping[str, object], accession: str, *,
+        fetch_policy: Literal["cache_only", "allow_fetch"],
+        query: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+        timeout: float | None = None,
+    ) -> models.FilingFactInventoryResult:
+        """Discover QNames one exact SEC accession materializes."""
+        return self._invoke("get_filing_fact_inventory", {
+            "issuer": dict(issuer),
+            "accession": accession,
+            "fetch_policy": fetch_policy,
+            "query": query,
+            "limit": limit,
+            "offset": offset,
+        }, timeout=timeout)
+
+    def get_concept(
+        self, ticker: str, concept_name: str, *, year: int, quarter: int,
+        full_year_mode: bool = False, source: str = "auto",
+        date_type: str | None = None, timeout: float | None = None,
+    ) -> models.ConceptResult:
+        """Resolve a registry-backed concept from cached filing facts."""
+        return self._invoke("get_concept", {
+            "ticker": ticker, "concept_name": concept_name, "year": year,
+            "quarter": quarter, "full_year_mode": full_year_mode,
+            "source": source, "date_type": date_type,
+        }, timeout=timeout)
+
+    def compare_concept(
+        self, concept_name: str, tickers: Sequence[str], *, year: int, quarter: int,
+        full_year_mode: bool = False, source: str = "auto",
+        date_type: str | None = None,
+        ticker_periods: Mapping[str, Mapping[str, object]] | None = None,
+        timeout: float | None = None,
+    ) -> models.CompareConceptResult:
+        """Compare a cached concept, preserving caller ticker/period selection."""
+        return self._invoke("compare_concept", {
+            "concept_name": concept_name, "tickers": list(tickers), "year": year,
+            "quarter": quarter, "full_year_mode": full_year_mode,
+            "source": source, "date_type": date_type,
+            "ticker_periods": (
+                {ticker: dict(period) for ticker, period in ticker_periods.items()}
+                if ticker_periods is not None else None
+            ),
+        }, timeout=timeout)
+
+    def concept_trend(
+        self, ticker: str, concept_name: str, *, period_from: str, period_to: str,
+        source: str = "auto", date_type: str | None = None,
+        timeout: float | None = None,
+    ) -> models.ConceptTrendResult:
+        """Read a cache-only concept series across YYYY-Qn/YYYY-FY periods."""
+        return self._invoke("concept_trend", {
+            "ticker": ticker, "concept_name": concept_name,
+            "period_from": period_from, "period_to": period_to,
+            "source": source, "date_type": date_type,
+        }, timeout=timeout)
+
+    def cite_concept(
+        self, ticker: str, concept_name: str, *, year: int, quarter: int,
+        full_year_mode: bool = False, source: str = "auto",
+        date_type: str | None = None, narrative_sources: Sequence[str] | None = None,
+        include_extractions: bool = False, max_narrative_spans_per_source: int = 5,
+        allow_stale_extractions: bool = False, timeout: float | None = None,
+    ) -> models.ConceptCitationResult:
+        """Join a cached concept value to filing prose and cached extraction spans."""
+        return self._invoke("cite_concept", {
+            "ticker": ticker, "concept_name": concept_name, "year": year,
+            "quarter": quarter, "full_year_mode": full_year_mode,
+            "source": source, "date_type": date_type,
+            "narrative_sources": list(narrative_sources) if narrative_sources is not None else None,
+            "include_extractions": include_extractions,
+            "max_narrative_spans_per_source": max_narrative_spans_per_source,
+            "allow_stale_extractions": allow_stale_extractions,
+        }, timeout=timeout)
+
+    def get_event_filings(
+        self, *, ticker: str | None = None, cik: str | None = None,
+        filing_date_from: str | None = None, filing_date_to: str | None = None,
+        form_types: Sequence[str] | None = None, query: str | None = None,
+        related_tickers: Sequence[str] | None = None, limit: int = 50,
+        sort_order: Literal["asc", "desc"] = "desc", timeout: float | None = None,
+    ) -> models.EventFilingsResult:
+        """Discover non-periodic SEC event filings by issuer, dates, forms or query."""
+        return self._invoke("get_event_filings", {
+            "ticker": ticker, "cik": cik, "filing_date_from": filing_date_from,
+            "filing_date_to": filing_date_to,
+            "form_types": list(form_types) if form_types is not None else None,
+            "query": query,
+            "related_tickers": list(related_tickers) if related_tickers is not None else None,
+            "limit": limit, "sort_order": sort_order,
+        }, timeout=timeout)
+
+    def describe_filing(
+        self, ticker: str, *, year: int, quarter: int,
+        source: str = "auto", timeout: float | None = None,
+    ) -> models.DescribeFilingResult:
+        """Read cached availability across XBRL, sections, tables and extractions."""
+        return self._invoke("describe_filing", {
+            "ticker": ticker, "year": year, "quarter": quarter, "source": source,
+        }, timeout=timeout)
+
+    def get_filing_sections(
+        self, ticker: str, *, year: int, quarter: int,
+        sections: str | Sequence[str] | None = None, source: str | None = None,
+        format: str = "summary", max_words: int | None = 3000,
+        include_tables: bool = False, fallback: bool = False,
+        timeout: float | None = None,
+    ) -> models.FilingSectionsResult:
+        """Read inline qualitative filing sections, optionally with embedded tables."""
+        return self._invoke("get_filing_sections", {
+            "ticker": ticker, "year": year, "quarter": quarter,
+            "sections": self._role_values(sections), "source": source, "format": format,
+            "max_words": max_words, "include_tables": include_tables, "fallback": fallback,
+        }, timeout=timeout)
+
+    def get_filing_cover_facts(
+        self, ticker: str, *, year: int, quarter: int,
+        fact_name: str = "EntityCommonStockSharesOutstanding",
+        timeout: float | None = None,
+    ) -> models.FilingCoverFactsResult:
+        """Read exact cover-page DEI facts with their citation metadata."""
+        return self._invoke("get_filing_cover_facts", {
+            "ticker": ticker, "year": year, "quarter": quarter, "fact_name": fact_name,
+        }, timeout=timeout)
+
+    def get_filing_tables(
+        self, ticker: str, *, year: int, quarter: int,
+        section: str | None = None, table_id: str | None = None,
+        source: str | None = None, accession: str | None = None,
+        timeout: float | None = None,
+    ) -> models.FilingTablesResult:
+        """List filing tables or retrieve a table's full rows by exact table_id."""
+        return self._invoke("get_filing_tables", {
+            "ticker": ticker, "year": year, "quarter": quarter, "section": section,
+            "table_id": table_id, "source": source, "accession": accession,
+        }, timeout=timeout)
+
+    def search_filing_tables(
+        self, ticker: str, *, description: str | None = None,
+        table_type: str | None = None, period_from: str | None = None,
+        period_to: str | None = None, form_type: str | None = None,
+        source: str = "auto", section_key: str | None = None, limit: int = 200,
+        timeout: float | None = None,
+    ) -> models.SearchFilingTablesResult:
+        """Search cached cross-filing table metadata; does not request index rebuilding."""
+        return self._invoke("search_filing_tables", {
+            "ticker": ticker, "description": description, "table_type": table_type,
+            "period_from": period_from, "period_to": period_to, "form_type": form_type,
+            "source": source, "section_key": section_key, "limit": limit,
+        }, timeout=timeout)
+
+    def compare_filing_tables(
+        self, tickers: Sequence[str], *, description: str | None = None,
+        table_type: str | None = None, period_from: str | None = None,
+        period_to: str | None = None, form_type: str | None = None,
+        source: str = "auto", section_key: str | None = None,
+        include_full_tables: bool = True, limit_per_ticker: int = 3,
+        timeout: float | None = None,
+    ) -> models.CompareFilingTablesResult:
+        """Compare cached tables and hydrated rows, preserving ticker order."""
+        return self._invoke("compare_filing_tables", {
+            "tickers": list(tickers), "description": description, "table_type": table_type,
+            "period_from": period_from, "period_to": period_to, "form_type": form_type,
+            "source": source, "section_key": section_key,
+            "include_full_tables": include_full_tables, "limit_per_ticker": limit_per_ticker,
+        }, timeout=timeout)
+
+    def search_extractions(
+        self, ticker: str, schema: str, *, period_from: str, period_to: str,
+        class_: str | Sequence[str] | None = None, form_type: str | None = None,
+        source: str = "auto", attributes: Mapping[str, str | Sequence[str]] | None = None,
+        allow_stale: bool = False, include_candidates: bool = True, limit: int = 500,
+        timeout: float | None = None,
+    ) -> models.SearchExtractionsResult:
+        """Search existing extraction spans by schema, period, class and attributes."""
+        return self._invoke("search_extractions", {
+            "ticker": ticker, "schema": schema, "period_from": period_from,
+            "period_to": period_to, "class_": self._role_values(class_), "form_type": form_type,
+            "source": source, "attributes": self._attribute_values(attributes),
+            "allow_stale": allow_stale, "include_candidates": include_candidates, "limit": limit,
+        }, timeout=timeout)
+
+    def get_extraction_series(
+        self, ticker: str, schema: str, *, period_from: str, period_to: str,
+        class_: str | Sequence[str] | None = None, form_type: str | None = None,
+        source: str = "auto", attributes: Mapping[str, str | Sequence[str]] | None = None,
+        allow_stale: bool = False, include_candidates: bool = True,
+        include_hits: bool = False, limit_hits_per_period: int = 50,
+        timeout: float | None = None,
+    ) -> models.ExtractionSeriesResult:
+        """Read periodized counts and optional hits from existing extraction caches."""
+        return self._invoke("get_extraction_series", {
+            "ticker": ticker, "schema": schema, "period_from": period_from,
+            "period_to": period_to, "class_": self._role_values(class_), "form_type": form_type,
+            "source": source, "attributes": self._attribute_values(attributes),
+            "allow_stale": allow_stale, "include_candidates": include_candidates,
+            "include_hits": include_hits, "limit_hits_per_period": limit_hits_per_period,
+        }, timeout=timeout)
+
+    def list_extraction_schemas(
+        self, *, timeout: float | None = None,
+    ) -> models.ExtractionSchemasResult:
+        """List producer document-extraction schema metadata."""
+        return self._invoke("list_extraction_schemas", {}, timeout=timeout)
+
+    def get_operational_kpi_driver_rows(
+        self, ticker: str, *, year: int, quarter: int, source: str = "auto",
+        topic: str | None = None, filter_to_topic: bool = False,
+        include_non_numeric: bool = False, timeout: float | None = None,
+    ) -> models.KpiDriverRowsV2:
+        """Read typed V2 KPI observations, omissions, lane gaps and reader records."""
+        return self._invoke("get_operational_kpi_driver_rows", {
+            "ticker": ticker, "year": year, "quarter": quarter, "source": source,
+            "topic": topic, "filter_to_topic": filter_to_topic,
+            "include_non_numeric": include_non_numeric,
+        }, timeout=timeout)
+
+    def read_statement(
+        self, ticker: str, period: str, *,
+        statement: str | None = None,
+        source: Literal["auto", "filing", "8k"] = "auto",
+        accession: str | None = None,
+        calc: bool = False,
+        page: int = 1,
+        timeout: float | None = None,
+    ) -> models.ReadStatementResult:
+        """Read one filing's index, or one statement or note as printed."""
+        return self._invoke("read_statement", {
+            "ticker": ticker, "period": period, "statement": statement,
+            "source": source, "accession": accession, "calc": calc, "page": page,
+        }, timeout=timeout)
+
+    def read_line_item(
+        self, ticker: str, line: str | Sequence[str], periods: str, *,
+        source: Literal["auto", "filing", "8k"] = "auto",
+        page: int = 1,
+        timeout: float | None = None,
+    ) -> models.ReadLineItemResult:
+        """Read one to ten reported lines; HTTP repeats ``line`` once per value."""
+        lines = [line] if isinstance(line, str) else list(line)
+        return self._invoke("read_line_item", {
+            "ticker": ticker, "line": lines, "periods": periods,
+            "source": source, "page": page,
+        }, timeout=timeout)
+
+    def find_line_items(
+        self, ticker: str, period: str, query: str, *,
+        limit: int = 20,
+        source: Literal["auto", "8k"] = "auto",
+        timeout: float | None = None,
+    ) -> models.FindLineItemsResult:
+        """Resolve a phrase to the line handles one period prints."""
+        return self._invoke("find_line_items", {
+            "ticker": ticker, "period": period, "query": query,
+            "limit": limit, "source": source,
+        }, timeout=timeout)
+
+    def search(self, query: str) -> list[dict[str, object]]:
+        """Search the current transport catalog (native HTTP: installed SDK contract)."""
+        self._ensure_open()
+        if self._transport is not None:
+            return self._transport.search(query)
+        terms = query.casefold().split()
+        return [
+            self.describe(spec.tool_name) for spec in SDK_METHODS
+            if all(term in (spec.tool_name + " " + (
+                getattr(self, spec.sdk_method).__doc__ or ""
+            )).casefold() for term in terms)
+        ]
+
+    def describe(self, operation: str) -> dict[str, object]:
+        """Describe using current transport authority; never cache grants locally."""
+        self._ensure_open()
+        if self._transport is not None:
+            return self._transport.describe(operation)
+        import inspect
+        from difflib import get_close_matches
+
+        try:
+            spec = SDK_METHODS_BY_NAME[operation]
+        except KeyError as exc:
+            suggestions = get_close_matches(operation, SDK_METHODS_BY_NAME)
+            raise EdgarError(
+                f"Unknown EDGAR SDK operation {operation!r}; "
+                f"close names: {suggestions}. Use client.search(query) to discover operations."
+            ) from exc
+        method = getattr(self, spec.sdk_method)
+        return {
+            "operation": spec.tool_name, "sdk_method": spec.sdk_method,
+            "description": method.__doc__ or "", "signature": str(inspect.signature(method)),
+            "api_method": spec.api_method, "api_path": spec.api_path,
+            "contract_version": spec.contract_version,
+        }
+
+    def _invoke(
+        self, operation: str, arguments: Mapping[str, object], *,
+        timeout: float | None = None,
+    ) -> Any:
+        self._ensure_open()
+        spec = SDK_METHODS_BY_NAME[operation]
+        args = self._clean_params(arguments)
+        if operation == "get_filing_sections":
+            args["max_words"] = arguments["max_words"]
+        if self._transport is not None:
+            for name in spec.bridge_list_params:
+                if isinstance(args.get(name), str):
+                    args[name] = [args[name]]
+            return self._transport.call(spec.tool_name, args)
+
+        path = spec.api_path
+        for name in spec.path_params:
+            path = path.replace("{" + name + "}", quote(str(args.pop(name)), safe=""))
+        if operation in {"get_filing_facts", "get_filing_fact_inventory"}:
+            args["filing"] = {"accession": args.pop("accession")}
+        if spec.api_method == "POST":
+            return self._request(spec.api_method, path, json=args, timeout=timeout)
+        if operation == "get_filing_sections":
+            if args["max_words"] is None:
+                args["max_words"] = "none"
+            if isinstance(args.get("sections"), list):
+                args["sections"] = ",".join(args["sections"])
+        if operation in {"search_extractions", "get_extraction_series"}:
+            classes = args.pop("class_", None)
+            if classes is not None:
+                args["class"] = classes if isinstance(classes, str) else ",".join(classes)
+            attributes = args.pop("attributes", None)
+            if attributes is not None:
+                args.update({f"attr.{key}": value for key, value in attributes.items()})
+        return self._request(spec.api_method, path, params=args, timeout=timeout)
+
+    def _attribute_values(
+        self, attributes: Mapping[str, str | Sequence[str]] | None,
+    ) -> dict[str, str | list[str]] | None:
+        if attributes is None:
+            return None
+        return {key: cast(str | list[str], self._role_values(value))
+                for key, value in attributes.items()}
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise EdgarError("client is closed")
 
     def _request(
         self,
@@ -389,8 +737,7 @@ class EdgarClient:
         json: Mapping[str, Any] | None = None,
         timeout: float | None = None,
     ) -> Any:
-        if self._closed:
-            raise EdgarError("client is closed")
+        self._ensure_open()
         if timeout is not None and timeout <= 0:
             raise ValueError("timeout must be positive")
 
@@ -404,7 +751,7 @@ class EdgarClient:
         )
 
         try:
-            response = self._session.request(
+            response = cast(requests.Session, self._session).request(
                 normalized_method,
                 url,
                 headers=self.headers(),
@@ -443,7 +790,7 @@ class EdgarClient:
         if self._closed:
             return
         if self._owns_session:
-            self._session.close()
+            cast(requests.Session, self._session).close()
         self._closed = True
 
     def __enter__(self) -> EdgarClient:

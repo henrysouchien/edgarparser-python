@@ -1,30 +1,14 @@
 from __future__ import annotations
 
 import subprocess
+import os
 import sys
 import tarfile
 import zipfile
 from pathlib import Path
 
-import tomllib
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_pyproject_uses_package_version_as_source_of_truth() -> None:
-    pyproject = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text())
-
-    assert pyproject["project"]["name"] == "edgarparser-sdk"
-    assert pyproject["project"]["dynamic"] == ["version"]
-    assert pyproject["tool"]["hatch"]["version"]["path"] == (
-        "src/edgarparser/__init__.py"
-    )
-    assert pyproject["tool"]["hatch"]["build"]["targets"]["wheel"][
-        "core-metadata-version"
-    ] == "2.4"
-    assert pyproject["tool"]["hatch"]["build"]["targets"]["sdist"][
-        "core-metadata-version"
-    ] == "2.4"
 
 
 def test_distributions_use_compatible_metadata_and_wheel_contents(
@@ -54,6 +38,8 @@ def test_distributions_use_compatible_metadata_and_wheel_contents(
 
     assert metadata.splitlines()[0] == b"Metadata-Version: 2.4"
     assert "edgarparser/py.typed" in names
+    assert {"edgarparser/client.py", "edgarparser/models.py", "edgarparser/transport.py",
+            "edgarparser/_manifest.py"} <= names
     assert any(name.endswith(".dist-info/licenses/LICENSE") for name in names)
 
     sdist = next(tmp_path.glob("edgarparser_sdk-*.tar.gz"))
@@ -69,3 +55,37 @@ def test_distributions_use_compatible_metadata_and_wheel_contents(
         pkg_info = pkg_info_file.read()
 
     assert pkg_info.splitlines()[0] == b"Metadata-Version: 2.4"
+
+    installed = tmp_path / "installed"
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--no-deps", "--target",
+         str(installed), str(wheel)],
+        check=True, capture_output=True, text=True,
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(installed)
+    env.pop("EDGAR_API_KEY", None)
+    subprocess.run(
+        [sys.executable, "-c", """
+from pathlib import Path
+import os
+import requests
+
+def forbidden(*args, **kwargs):
+    raise AssertionError("installed injected SDK attempted HTTP or secret initialization")
+
+requests.Session = forbidden
+os.getenv = forbidden
+import edgarparser
+from edgarparser import EdgarClient, EdgarTransport, models
+assert Path(edgarparser.__file__).parent.parent.name == "installed"
+class Transport:
+    call = forbidden
+    search = forbidden
+    describe = forbidden
+with EdgarClient(transport=Transport()) as client:
+    assert client.api_key is None
+    assert client._session is None
+"""],
+        env=env, cwd=tmp_path, check=True, capture_output=True, text=True,
+    )

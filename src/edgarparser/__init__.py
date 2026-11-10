@@ -11,6 +11,8 @@ from .errors import (
     EdgarTransportError,
     EdgarValidationError,
 )
+from .transport import EdgarTransport
+from . import models
 
 __all__ = [
     "DEFAULT_BASE_URL",
@@ -24,7 +26,9 @@ __all__ = [
     "EdgarTimeoutError",
     "EdgarTransportError",
     "EdgarValidationError",
+    "EdgarTransport",
+    "models",
     "__version__",
 ]
 
-__version__ = "0.1.3"
+__version__ = "0.3.0"

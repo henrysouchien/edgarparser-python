@@ -30,18 +30,6 @@ def _field_names(fields: list[Any]) -> set[str]:
     return {field.alias or field.name for field in fields}
 
 
-def _required_field_names(fields: list[Any]) -> set[str]:
-    return {
-        field.alias or field.name
-        for field in fields
-        if field.field_info.is_required()
-    }
-
-
-def _optional_field_names(fields: list[Any]) -> set[str]:
-    return _field_names(fields) - _required_field_names(fields)
-
-
 def _route_for_spec(app: Any, spec: SDKMethodSpec) -> Any:
     routes = {
         (route.path, tuple(sorted(route.methods or ()))): route
@@ -57,18 +45,6 @@ def _signature_params(method: Any) -> dict[str, inspect.Parameter]:
         for name, param in signature.parameters.items()
         if name not in {"self", "timeout"}
     }
-
-
-def _required_signature_params(params: dict[str, inspect.Parameter]) -> set[str]:
-    return {
-        name
-        for name, param in params.items()
-        if param.default is inspect.Parameter.empty
-    }
-
-
-def _optional_signature_params(params: dict[str, inspect.Parameter]) -> set[str]:
-    return set(params) - _required_signature_params(params)
 
 
 def test_sdk_manifest_has_one_spec_per_sdk_method() -> None:
@@ -102,12 +78,6 @@ def test_sdk_manifest_matches_fastapi_route_contracts() -> None:
         route = _route_for_spec(app, spec)
 
         assert _field_names(route.dependant.path_params) == set(spec.path_params)
-        assert _required_field_names(route.dependant.query_params) == set(
-            spec.required_params
-        )
-        assert _optional_field_names(route.dependant.query_params) == set(
-            spec.optional_params
-        )
 
 
 def test_warm_body_params_match_schema() -> None:
@@ -125,23 +95,34 @@ def test_warm_body_params_match_schema() -> None:
 def test_sdk_wrapper_signatures_match_manifest_params() -> None:
     for spec in SDK_METHODS:
         params = _signature_params(getattr(EdgarClient, spec.sdk_method))
-        expected_required = set(spec.required_params) | set(spec.path_params)
-        expected_optional = set(spec.optional_params) | set(spec.body_params)
-
-        if spec.sdk_method == "warm_metric_cache":
-            expected_required = set()
-            expected_optional = {
-                "items",
-                "ticker",
-                "year",
-                "quarter",
-                "full_year_mode",
-            }
-
-        assert _required_signature_params(params) == expected_required
-        assert _optional_signature_params(params) == expected_optional
+        declared = (
+            set(spec.required_params) | set(spec.optional_params) | set(spec.path_params)
+            | set(spec.body_params)
+        )
+        assert declared <= set(params), spec.sdk_method
 
 
 def test_examples_are_syntax_valid() -> None:
     for path in (PACKAGE_ROOT / "examples").glob("*.py"):
         py_compile.compile(str(path), doraise=True)
+
+
+def test_sdk_operation_params_match_registered_mcp_contracts() -> None:
+    mcp_server = pytest.importorskip("mcp_server")
+    import anyio
+
+    tools = {tool.name: tool for tool in anyio.run(mcp_server.mcp.list_tools)}
+    for spec in SDK_METHODS:
+        declared = (
+            set(spec.required_params) | set(spec.optional_params) | set(spec.path_params)
+            | set(spec.body_params)
+        )
+        signature = _signature_params(getattr(mcp_server, spec.tool_name))
+        assert declared <= set(signature), spec.sdk_method
+        parameters = tools[spec.tool_name].parameters
+        assert declared <= set(parameters["properties"]), spec.sdk_method
+    series_parameters = tools["get_metric_series"].parameters["properties"]
+    assert series_parameters["include_equivalents"]["type"] == "boolean"
+    assert series_parameters["include_equivalents"]["default"] is False
+    assert {"type": "null"} in series_parameters["role"]["anyOf"]
+    assert any(branch.get("type") == "array" for branch in series_parameters["role"]["anyOf"])

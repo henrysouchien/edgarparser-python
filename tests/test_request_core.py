@@ -321,3 +321,5 @@ def test_transport_error_mapping_redacts_api_key() -> None:
 
     assert exc_info.value.message == "<redacted> failed"
     assert "secret-key" not in str(exc_info.value)
+
+

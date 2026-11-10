@@ -77,3 +77,63 @@ def test_context_manager_rejects_requests_after_exit() -> None:
 
     with pytest.raises(EdgarError, match="client is closed"):
         client.get_financials("AAPL", year=2025, quarter=1)
+
+
+class LifetimeTransport:
+    def __init__(self) -> None:
+        self.closed = False
+        self.calls = 0
+
+    def call(self, operation: str, arguments: object) -> object:
+        self.calls += 1
+        raise AssertionError("construction or closed client attempted invocation")
+
+    def search(self, query: str) -> list[dict[str, object]]:
+        raise AssertionError("construction or closed client attempted discovery")
+
+    def describe(self, operation: str) -> dict[str, object]:
+        raise AssertionError("construction or closed client attempted discovery")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_injected_transport_never_initializes_http_or_reads_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("injected client touched HTTP configuration")
+
+    monkeypatch.setenv("EDGAR_API_KEY", "environment-secret")
+    monkeypatch.setattr("edgarparser.client.os.getenv", forbidden)
+    monkeypatch.setattr("edgarparser.client.requests.Session", forbidden)
+    transport = LifetimeTransport()
+    session = RecordingSession()
+    with EdgarClient(
+        api_key="explicit-secret", transport=transport, session=session,
+        base_url="", timeout=0,
+    ) as client:  # type: ignore[arg-type]
+        assert client.api_key is None
+        assert client._session is None
+        assert "Authorization" not in client.headers()
+        assert "secret" not in repr(client)
+    client.close()
+    assert transport.closed is False
+    assert session.closed is False
+    with pytest.raises(EdgarError, match="client is closed"):
+        client.get_metric("AAPL", "Revenue", year=2024, quarter=4)
+    with pytest.raises(EdgarError, match="client is closed"):
+        client.search("metric")
+    with pytest.raises(EdgarError, match="client is closed"):
+        client.describe("get_metric")
+    assert transport.calls == 0
+
+
+
+
+def test_native_discovery_describes_installed_contract_and_close_names() -> None:
+    client = EdgarClient(api_key="x")
+    assert client.describe("get_metric")["api_path"] == "/api/metric"
+    assert any(entry["operation"] == "get_concept" for entry in client.search("concept"))
+    with pytest.raises(EdgarError, match="get_metric"):
+        client.describe("get_metrik")

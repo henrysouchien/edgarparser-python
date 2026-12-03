@@ -80,6 +80,9 @@ def test_sdk_omitted_table_reasons_include_exactly_ratified_and_legacy_reasons()
         ("BridgeClosureState", "state"),
         ("NonGaapBridgeDiagnostic", "reason"),
         ("IssuerNonGaapBridgeResponseV3", "contract_version"),
+        ("IssuerNonGaapBridgeResponseV4", "contract_version"),
+        ("IssuerNonGaapBridgeResponseV4", "status"),
+        ("NonGaapSpanOutcome", "outcome"),
         ("NonGaapAcceptedAtEvidence", "content_encoding"),
         ("NonGaapDocumentSource", "producer_id"),
         ("NonGaapDocumentSource", "document_content_type"),
@@ -103,6 +106,8 @@ def test_sdk_bridge_literal_vocabularies_match_contracts(
     [
         ("NonGaapAdjustmentRole", "NonGaapBridgeComponent", "role"),
         ("BridgeFailureReason", "NonGaapBridgeDiagnostic", "reason"),
+        ("NonGaapReconciliationStatus", "IssuerNonGaapBridgeResponseV4", "status"),
+        ("NonGaapSpanOutcomeKind", "NonGaapSpanOutcome", "outcome"),
     ],
 )
 def test_sdk_bridge_exported_aliases_match_contracts(
@@ -127,6 +132,9 @@ def test_sdk_bridge_exported_aliases_match_contracts(
         "NonGaapBridgeDiagnostic",
         "IssuerNonGaapBridgeV3",
         "IssuerNonGaapBridgeResponseV3",
+        "SpanRef",
+        "NonGaapSpanOutcome",
+        "IssuerNonGaapBridgeResponseV4",
     ],
 )
 def test_sdk_bridge_wire_keys_match_contracts(model_name: str) -> None:

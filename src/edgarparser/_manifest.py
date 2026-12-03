@@ -239,7 +239,8 @@ SDK_METHODS: tuple[SDKMethodSpec, ...] = (
     SDKMethodSpec(
         "compare_filing_tables", "compare_filing_tables", "POST", "/api/tables/compare", "1.0.0",
         body_params=("description", "table_type", "period_from", "period_to", "form_type",
-                     "source", "section_key", "include_full_tables", "limit_per_ticker"),
+                     "source", "section_key", "include_full_tables", "limit_per_ticker",
+                     "offset", "page_size"),
     ),
     SDKMethodSpec(
         "search_extractions", "search_extractions", "GET", "/api/extractions/search", "1.0.0",
@@ -270,7 +271,7 @@ SDK_METHODS: tuple[SDKMethodSpec, ...] = (
     SDKMethodSpec(
         "read_line_item", "read_line_item", "GET", "/api/reported/line_item", "1.0.0",
         required_params=("ticker", "line", "periods"),
-        optional_params=("source", "page"),
+        optional_params=("source", "page", "line_offset"),
     ),
     SDKMethodSpec(
         "find_line_items", "find_line_items", "GET", "/api/reported/find_line_items",

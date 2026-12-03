@@ -542,16 +542,22 @@ class EdgarClient:
         table_type: str | None = None, period_from: str | None = None,
         period_to: str | None = None, form_type: str | None = None,
         source: str = "auto", section_key: str | None = None,
-        include_full_tables: bool = True, limit_per_ticker: int = 3,
+        include_full_tables: bool = False, limit_per_ticker: int = 3,
+        offset: int = 0, page_size: int | None = None,
         timeout: float | None = None,
     ) -> models.CompareFilingTablesResult:
-        """Compare cached tables and hydrated rows, preserving ticker order."""
-        return self._invoke("compare_filing_tables", {
+        """Compare cached tables (opt-in hydrated rows), preserving ticker order."""
+        params: dict[str, object] = {
             "tickers": list(tickers), "description": description, "table_type": table_type,
             "period_from": period_from, "period_to": period_to, "form_type": form_type,
             "source": source, "section_key": section_key,
             "include_full_tables": include_full_tables, "limit_per_ticker": limit_per_ticker,
-        }, timeout=timeout)
+        }
+        if offset:
+            params["offset"] = offset
+        if page_size is not None:
+            params["page_size"] = page_size
+        return self._invoke("compare_filing_tables", params, timeout=timeout)
 
     def search_extractions(
         self, ticker: str, schema: str, *, period_from: str, period_to: str,
@@ -622,14 +628,18 @@ class EdgarClient:
         self, ticker: str, line: str | Sequence[str], periods: str, *,
         source: Literal["auto", "filing", "8k"] = "auto",
         page: int = 1,
+        line_offset: int = 0,
         timeout: float | None = None,
     ) -> models.ReadLineItemResult:
-        """Read one to ten reported lines; HTTP repeats ``line`` once per value."""
+        """Read reported lines (paged by line_offset); HTTP repeats ``line`` once per value."""
         lines = [line] if isinstance(line, str) else list(line)
-        return self._invoke("read_line_item", {
+        params: dict[str, object] = {
             "ticker": ticker, "line": lines, "periods": periods,
             "source": source, "page": page,
-        }, timeout=timeout)
+        }
+        if line_offset:
+            params["line_offset"] = line_offset
+        return self._invoke("read_line_item", params, timeout=timeout)
 
     def find_line_items(
         self, ticker: str, period: str, query: str, *,

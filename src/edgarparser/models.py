@@ -338,7 +338,8 @@ MeasureUnit = Literal[
 ]
 Scale = Literal["units", "thousands", "millions", "billions"]
 ScaleProvenance = Literal[
-    "row_label", "column_header", "table_caption", "monetary_preamble", "xbrl", "declared", "value_text", "none",
+    "row_label", "column_header", "table_caption", "monetary_preamble",
+    "xbrl", "declared", "value_text", "sec_form_instruction", "none",
 ]
 
 
@@ -491,11 +492,18 @@ class KpiDriverRowsV2(TypedDict, total=False):
 
 
 NonGaapOutputMetricId = Literal[
-    "adjusted_ebitda", "non_gaap_operating_income", "non_gaap_net_income",
+    "adjusted_ebitda", "adjusted_ebitda_margin",
+    "non_gaap_operating_income", "non_gaap_operating_margin",
+    "non_gaap_net_income",
     "non_gaap_net_income_attributable_to_common_stockholders",
     "non_gaap_net_income_per_share_basic", "non_gaap_net_income_per_share_diluted",
-    "non_gaap_gross_profit", "non_gaap_free_cash_flow", "consolidated_operating_profit",
-    "non_gaap_cost_of_revenue", "non_gaap_cost_of_sales", "non_gaap_operating_cash_flow",
+    "non_gaap_basic_shares", "non_gaap_diluted_shares",
+    "non_gaap_gross_profit", "non_gaap_gross_margin",
+    "non_gaap_free_cash_flow", "consolidated_operating_profit",
+    "non_gaap_cost_of_revenue", "non_gaap_cost_of_sales",
+    "non_gaap_operating_expenses", "non_gaap_research_and_development_expense",
+    "non_gaap_sales_and_marketing_expense", "non_gaap_general_and_administrative_expense",
+    "non_gaap_provision_for_income_taxes", "non_gaap_operating_cash_flow",
     "other",
 ]
 NonGaapAdjustmentRole = Literal[
@@ -504,13 +512,22 @@ NonGaapAdjustmentRole = Literal[
     "interest_expense", "interest_income", "income_tax_effect", "pre_tax_adjustments_total",
     "investment_gain_loss", "fx", "capex", "capitalized_software", "other",
 ]
-NonGaapMetricFamily = Literal["income", "per_share", "margin_pct", "expense", "cash_flow", "other"]
+NonGaapMetricFamily = Literal[
+    "income", "per_share", "share_count", "margin_pct", "expense", "cash_flow", "other",
+]
 BridgeGranularity = Literal["itemized", "condensed_summary"]
 BridgeClosureKind = Literal["exact", "rounding_consistent", "unexplained"]
 BridgeFailureReason = Literal[
     "no_bridge_table", "binding_invalid", "arithmetic_open", "rounding_consistent",
     "footnote_unpublished",
     "output_metric_uncanonical", "duplicate_bridge_omitted",
+]
+NonGaapReconciliationStatus = Literal[
+    "success", "reconciliation_unread", "no_reconciliation_table",
+]
+NonGaapSpanOutcomeKind = Literal["bridge", "period_not_presented", "unread"]
+SpanUnreadReason = Literal[
+    "period_unresolved", "scale_unresolved", "cells_unreadable", "binding_invalid",
 ]
 
 
@@ -589,6 +606,7 @@ class NonGaapBridgeComponent(TypedDict, total=False):
     cell: CellRef
     value: ScaledQuantity | EvidencedBlank
     footnote_keys: list[str]
+    role_ordinal: int | None
 
 
 class BridgeClosureState(TypedDict, total=False):
@@ -645,6 +663,35 @@ class NonGaapBridgeDiagnostic(TypedDict, total=False):
 class IssuerNonGaapBridgeResponseV3(TypedDict, total=False):
     contract_version: Literal["issuer-non-gaap-bridge-response.v3"]
     bridges: list[IssuerNonGaapBridgeV3]
+    diagnostics: list[NonGaapBridgeDiagnostic]
+
+
+class SpanRef(TypedDict, total=False):
+    table_id: str
+    gaap_row_index: int
+    output_row_index: int
+
+
+class NonGaapSpanOutcome(TypedDict, total=False):
+    outcome: NonGaapSpanOutcomeKind
+    span: SpanRef
+    output_label: str
+    canonical_metric_key: str | None
+    identified_periods: list[str]
+    unread_reason: SpanUnreadReason | None
+    detail: str | None
+    bridge_ids: list[str]
+
+
+class IssuerNonGaapBridgeResponseV4(TypedDict, total=False):
+    contract_version: Literal["issuer-non-gaap-bridge-response.v4"]
+    reading_version: str
+    status: NonGaapReconciliationStatus
+    accession: str
+    document_name: str
+    document_sha256: str
+    bridges: list[IssuerNonGaapBridgeV3]
+    span_outcomes: list[NonGaapSpanOutcome]
     diagnostics: list[NonGaapBridgeDiagnostic]
 
 

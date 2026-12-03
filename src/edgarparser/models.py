@@ -359,6 +359,11 @@ class ScaledQuantity(TypedDict, total=False):
     scale_evidence: str | None
 
 
+class EvidencedBlank(TypedDict, total=False):
+    kind: Literal["evidenced_blank"]
+    reason: Literal["dash"]
+
+
 class TypedPeriod(TypedDict, total=False):
     fiscal_year: int
     period_type: Literal["annual", "quarterly", "ytd", "ttm"]
@@ -481,6 +486,45 @@ class ReaderRecord(TypedDict, total=False):
     model_name: str | None
 
 
+ContinuityStatus = Literal[
+    "exact_tieout",
+    "rounding_tieout",
+    "structural_match",
+    "basis_break",
+]
+ContinuitySurface = Literal[
+    "operational_kpi",
+    "filing_facts",
+    "hybrid_table",
+    "non_gaap_bridge",
+]
+ContinuityLane = Literal["table", "prose", "xbrl"]
+
+
+class SeriesContinuityLinkV1(TypedDict, total=False):
+    contract_version: Literal["series-continuity-link.v1"]
+    link_id: str
+    surface: ContinuitySurface
+    prior_accession: str
+    current_accession: str
+    shared_period: TypedPeriod
+    prior_key: str
+    current_key: str
+    status: ContinuityStatus
+    prior_label: str | None
+    current_label: str | None
+    prior_qname: str | None
+    current_qname: str | None
+    prior_lane: ContinuityLane | None
+    current_lane: ContinuityLane | None
+    prior_observation_id: str | None
+    current_observation_id: str | None
+    prior_value: ScaledQuantity | EvidencedBlank | None
+    current_value: ScaledQuantity | EvidencedBlank | None
+    residual: str | None
+    detail: str | None
+
+
 class KpiDriverRowsV2(TypedDict, total=False):
     contract_version: Literal["edgar-operational-kpi-driver-rows.v2"]
     rows: list[TypedKpiObservation]
@@ -489,6 +533,8 @@ class KpiDriverRowsV2(TypedDict, total=False):
     readers: list[ReaderRecord]
     table_context: list[TableContext]
     definitions: list[KpiExplanation]
+    continuity_links: list[SeriesContinuityLinkV1]
+    cross_lane_links: list[SeriesContinuityLinkV1]
 
 
 NonGaapOutputMetricId = Literal[
@@ -535,11 +581,6 @@ class CellRef(TypedDict, total=False):
     table_index: int
     row_index: int
     column_index: int
-
-
-class EvidencedBlank(TypedDict, total=False):
-    kind: Literal["evidenced_blank"]
-    reason: Literal["dash"]
 
 
 class NonGaapAcceptedAtEvidence(TypedDict, total=False):

@@ -49,6 +49,9 @@ def _contract_values(model_name: str, field_name: str) -> set[Any]:
         ("ScaledQuantity", "scale_provenance"),
         ("TypedPeriod", "period_type"),
         ("TypedPeriod", "temporal_kind"),
+        ("SeriesContinuityLinkV1", "contract_version"),
+        ("SeriesContinuityLinkV1", "surface"),
+        ("SeriesContinuityLinkV1", "status"),
     ],
 )
 def test_sdk_kpi_literal_vocabularies_match_contracts(
@@ -171,6 +174,7 @@ def test_sdk_kpi_explanation_types_match_contract_field_sets(model_name: str) ->
 
 _KPI_RESULT_MODELS = (
     "KpiDriverRowsV2",
+    "SeriesContinuityLinkV1",
     "TypedKpiObservation",
     "KpiExplanation",
     "TableContext",
